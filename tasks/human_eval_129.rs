@@ -244,6 +244,34 @@ pub fn find_smallest_adjacent_to_one<const N: usize>(grid: [[u8; N]; N]) -> (ret
     return ((ones_i, ones_j), (smallest_i, smallest_j), smallest)
 }
 
+// The consequences of no_repeats_in_grid that the path lemmas and min_path's loop need.
+// Using this instead of no_repeats_in_grid keeps the grid-injectivity quantifier (which has
+// a pair of grid-access triggers and so instantiates quadratically) out of min_path's loop.
+pub open spec fn grid_values_bounded_with_unique_one<const N: usize>(
+    grid: Seq<Seq<int>>,
+    ones_i: int,
+    ones_j: int,
+) -> bool {
+    &&& forall|i: int, j: int| (0 <= i < N && 0 <= j < N) ==> 1 <= #[trigger] grid[i][j] <= N * N
+    &&& forall|i: int, j: int|
+        (0 <= i < N && 0 <= j < N && #[trigger] grid[i][j] == 1) ==> i == ones_i && j == ones_j
+}
+
+proof fn lemma_grid_values_bounded_with_unique_one<const N: usize>(
+    grid: Seq<Seq<int>>,
+    ones_i: int,
+    ones_j: int,
+)
+    requires
+        no_repeats_in_grid::<N>(grid),
+        0 <= ones_i < N,
+        0 <= ones_j < N,
+        grid[ones_i][ones_j] == 1,
+    ensures
+        grid_values_bounded_with_unique_one::<N>(grid, ones_i, ones_j),
+{
+}
+
 // basically want a lemma that says if \forall alt_path (path < alt_path)
 // then if alt_path' < path + [x]
 // we get that alt_path'[:path.len()] == path adn alt_path[path.len()] < x
@@ -253,9 +281,6 @@ proof fn lemma_less_than_step_even<const N: usize>(
     extra_item: int,
 )
     requires
-        no_repeats_in_grid::<N>(
-            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
-        ),
         forall|alternate_path: Seq<int>|
             ((alternate_path.len() == path.len() && is_valid_path::<N>(
                 grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
@@ -299,8 +324,10 @@ proof fn lemma_less_than_step_odd<const N: usize>(
     ones_j: int,
 )
     requires
-        no_repeats_in_grid::<N>(
+        grid_values_bounded_with_unique_one::<N>(
             grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            ones_i,
+            ones_j,
         ),
         forall|alternate_path: Seq<int>|
             ((alternate_path.len() == path.len() && is_valid_path::<N>(
@@ -367,8 +394,97 @@ proof fn lemma_less_than_step_odd<const N: usize>(
     }
 }
 
-#[verifier::spinoff_prover]
-#[verifier::rlimit(200)]
+// The minimality half of is_minpath. It is opaque so that the loop in min_path_from_smallest
+// does not unfold its quantifier over alternate paths (along with is_valid_path and
+// path_less_than) on every iteration; only the small lemmas below reveal it.
+#[verifier::opaque]
+pub open spec fn is_minimal_among_valid_paths<const N: usize>(
+    grid: Seq<Seq<int>>,
+    path: Seq<int>,
+) -> bool {
+    forall|alternate_path: Seq<int>|
+        ((#[trigger] alternate_path.len() == path.len() && is_valid_path::<N>(grid, alternate_path))
+            ==> (path_less_than(path, alternate_path) || path == alternate_path))
+}
+
+proof fn lemma_minimal_empty<const N: usize>(grid: Seq<Seq<int>>)
+    ensures
+        is_minimal_among_valid_paths::<N>(grid, Seq::<int>::empty()),
+{
+    reveal(is_minimal_among_valid_paths);
+    let empty = Seq::<int>::empty();
+    assert forall|alternate_path: Seq<int>| #[trigger] alternate_path.len() == 0 implies empty
+        == alternate_path by {
+        assert(empty =~= alternate_path);
+    }
+}
+
+proof fn lemma_minimal_step_even<const N: usize>(path: Seq<int>, grid: [[u8; N]; N])
+    requires
+        is_minimal_among_valid_paths::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            path,
+        ),
+    ensures
+        is_minimal_among_valid_paths::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            path + seq![1int],
+        ),
+{
+    reveal(is_minimal_among_valid_paths);
+    lemma_less_than_step_even(path, grid, 1);
+    assert((path + seq![1int]).len() == path.len() + 1);
+}
+
+proof fn lemma_minimal_step_odd<const N: usize>(
+    path: Seq<int>,
+    grid: [[u8; N]; N],
+    extra_item: int,
+    ones_i: int,
+    ones_j: int,
+)
+    requires
+        grid_values_bounded_with_unique_one::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            ones_i,
+            ones_j,
+        ),
+        is_minimal_among_valid_paths::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            path,
+        ),
+        path.len() >= 1,
+        path[path.len() - 1] == 1,
+        0 <= ones_i <= N - 1,
+        0 <= ones_j <= N - 1,
+        grid[ones_i][ones_j] == 1,
+        ones_i < N - 1 ==> grid[ones_i + 1][ones_j] >= extra_item,
+        ones_i > 0 ==> grid[ones_i - 1][ones_j] >= extra_item,
+        ones_j < N - 1 ==> grid[ones_i][ones_j + 1] >= extra_item,
+        ones_j > 0 ==> grid[ones_i][ones_j - 1] >= extra_item,
+        ones_i < N - 1 || ones_i > 0,
+        ones_j < N - 1 || ones_j > 0,
+    ensures
+        is_minimal_among_valid_paths::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            path + seq![extra_item],
+        ),
+{
+    reveal(is_minimal_among_valid_paths);
+    lemma_less_than_step_odd(path, grid, extra_item, ones_i, ones_j);
+    assert((path + seq![extra_item]).len() == path.len() + 1);
+}
+
+proof fn lemma_minimal_implies_minpath<const N: usize>(grid: Seq<Seq<int>>, path: Seq<int>)
+    requires
+        is_valid_path::<N>(grid, path),
+        is_minimal_among_valid_paths::<N>(grid, path),
+    ensures
+        is_minpath::<N>(grid, path),
+{
+    reveal(is_minimal_among_valid_paths);
+}
+
 pub fn min_path<const N: usize>(grid: [[u8; N]; N], k: u8) -> (path: Vec<u8>)
     requires
         no_repeats_in_grid::<N>(
@@ -383,17 +499,77 @@ pub fn min_path<const N: usize>(grid: [[u8; N]; N], k: u8) -> (path: Vec<u8>)
             path@.map_values(|item| item as int),
         ),
 {
-    // Keep the grid-injectivity quantifier inside no_repeats_in_grid folded; min_path only
-    // forwards this predicate to its callees, and unfolding it triggers on every grid access.
-    hide(no_repeats_in_grid);
     let (ones_coordinates, smallest_coordinates, smallest) = find_smallest_adjacent_to_one(grid);
+    proof {
+        lemma_grid_values_bounded_with_unique_one::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            ones_coordinates.0 as int,
+            ones_coordinates.1 as int,
+        );
+    }
+    min_path_from_smallest(grid, k, ones_coordinates, smallest_coordinates, smallest)
+}
+
+// Builds the path 1, smallest, 1, smallest, ... once the cell holding 1 and its smallest
+// neighbor are known. This is kept separate from min_path so that no_repeats_in_grid, whose
+// grid-injectivity quantifier triggers on every pair of grid accesses, is not part of the
+// (large) query for this loop; the loop only needs grid_values_bounded_with_unique_one.
+fn min_path_from_smallest<const N: usize>(
+    grid: [[u8; N]; N],
+    k: u8,
+    ones_coordinates: (usize, usize),
+    smallest_coordinates: (usize, usize),
+    smallest: u8,
+) -> (path: Vec<u8>)
+    requires
+        grid_values_bounded_with_unique_one::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            ones_coordinates.0 as int,
+            ones_coordinates.1 as int,
+        ),
+        2 <= N <= u8::MAX,
+        N * N <= u8::MAX,
+        // the postconditions of find_smallest_adjacent_to_one
+        grid[ones_coordinates.0 as int][ones_coordinates.1 as int] == 1,
+        grid[smallest_coordinates.0 as int][smallest_coordinates.1 as int] == smallest,
+        adjacent_numbers::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item: u8| item as int)),
+            smallest as int,
+            1,
+        ),
+        0 <= ones_coordinates.0 < N,
+        0 <= ones_coordinates.1 < N,
+        0 <= smallest_coordinates.0 < N,
+        0 <= smallest_coordinates.1 < N,
+        (ones_coordinates.0 < N - 1 && ones_coordinates.0 + 1 == smallest_coordinates.0
+            && ones_coordinates.1 == smallest_coordinates.1) || (ones_coordinates.0 > 0
+            && ones_coordinates.0 - 1 == smallest_coordinates.0 && ones_coordinates.1
+            == smallest_coordinates.1) || (ones_coordinates.1 < N - 1 && ones_coordinates.0
+            == smallest_coordinates.0 && ones_coordinates.1 + 1 == smallest_coordinates.1) || (
+        ones_coordinates.1 > 0 && ones_coordinates.0 == smallest_coordinates.0 && ones_coordinates.1
+            - 1 == smallest_coordinates.1),
+        (ones_coordinates.0 < N - 1 ==> grid[ones_coordinates.0 + 1][ones_coordinates.1 as int]
+            >= smallest) && (ones_coordinates.0 > 0 ==> grid[ones_coordinates.0
+            - 1][ones_coordinates.1 as int] >= smallest) && (ones_coordinates.1 < N - 1
+            ==> grid[ones_coordinates.0 as int][ones_coordinates.1 + 1] >= smallest) && (
+        ones_coordinates.1 > 0 ==> grid[ones_coordinates.0 as int][ones_coordinates.1 - 1]
+            >= smallest),
+    ensures
+        path.len() == k,
+        is_minpath::<N>(
+            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            path@.map_values(|item| item as int),
+        ),
+{
+    let ghost g = grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int));
     let mut path: Vec<u8> = vec![];
     let mut k_counter = k;
     let mut even = true;
 
-    assert(forall|alternate_path: Seq<int>|
-        ((alternate_path.len() == path.len() ==> path@.map_values(|j: u8| j as int)
-            == alternate_path)));
+    proof {
+        lemma_minimal_empty::<N>(g);
+        assert(path@.map_values(|j: u8| j as int) =~= Seq::<int>::empty());
+    }
 
     #[verifier::loop_isolation(false)]
     while k_counter > 0
@@ -403,54 +579,44 @@ pub fn min_path<const N: usize>(grid: [[u8; N]; N], k: u8) -> (path: Vec<u8>)
             forall|i: int|
                 (0 <= #[trigger] (i + 0) < path@.map_values(|j: u8| j as int).len() - 1)
                     ==> adjacent_numbers::<N>(
-                    grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+                    g,
                     path@.map_values(|j: u8| j as int)[i],
                     path@.map_values(|j: u8| j as int)[(i + 1)],
                 ),
-            forall|alternate_path: Seq<int>|
-                ((#[trigger] alternate_path.len() == path@.map_values(|j: u8| j as int).len()
-                    && is_valid_path::<N>(
-                    grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
-                    alternate_path,
-                )) ==> (path_less_than(path@.map_values(|j: u8| j as int), alternate_path)
-                    || path@.map_values(|j: u8| j as int) == alternate_path)),
+            is_minimal_among_valid_paths::<N>(g, path@.map_values(|j: u8| j as int)),
             //remembering the last element
             (path.len() > 0 && even) ==> path[path.len() - 1] == smallest,
             (path.len() > 0 && !even) ==> path[path.len() - 1] == 1u8,
             even || (path.len() >= 1),
         decreases k_counter,
     {
+        let ghost old_mapped = path@.map_values(|j: u8| j as int);
         if (even) {
-            let t = path.len();
-            let old_path = path.clone();
             let mut next_item = vec![1u8];
             path.append(&mut next_item);
             proof {
-                lemma_less_than_step_even(
-                    path@.map_values(|j: u8| j as int)[..path.len() - 1],
-                    grid,
-                    1 as int,
-                );
+                lemma_minimal_step_even(old_mapped, grid);
+                assert(path@.map_values(|j: u8| j as int) =~= old_mapped + seq![1int]);
             }
         } else {
             let mut next_item = vec![smallest];
             path.append(&mut next_item);
-
             proof {
-                lemma_less_than_step_odd(
-                    path@.map_values(|j: u8| j as int)[..path.len() - 1],
+                lemma_minimal_step_odd(
+                    old_mapped,
                     grid,
                     smallest as int,
                     ones_coordinates.0 as int,
                     ones_coordinates.1 as int,
                 );
+                assert(path@.map_values(|j: u8| j as int) =~= old_mapped + seq![smallest as int]);
             }
         }
         even = !even;
         k_counter = k_counter - 1;
 
         //proving adjacency
-        let ghost grid = grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int));
+        let ghost grid = g;
         let ghost mapped = path@.map_values(|j: u8| j as int);
         assert(forall|i: int|
             (0 <= #[trigger] (i + 0) < mapped.len() - 1) ==> (exists|i0: int, j0: int|
@@ -467,15 +633,16 @@ pub fn min_path<const N: usize>(grid: [[u8; N]; N], k: u8) -> (path: Vec<u8>)
                 mapped[(i + 1)],
             ));
     }
-    // The loop is done; reveal the grid predicate so is_valid_path's value-bound clause
-    // (1 <= path[i] <= N*N, inherited from grid values) is available for the postcondition.
-    reveal(no_repeats_in_grid);
     assert(forall|i: int|
         (0 <= i + 0 < path@.len() - 1) ==> adjacent_numbers::<N>(
-            grid@.map_values(|row: [u8; N]| row@.map_values(|item| item as int)),
+            g,
             #[trigger] path@[i] as int,
             path@[(i + 1)] as int,
         ));
+    proof {
+        assert(is_valid_path::<N>(g, path@.map_values(|j: u8| j as int)));
+        lemma_minimal_implies_minpath::<N>(g, path@.map_values(|j: u8| j as int));
+    }
     return path
 }
 
