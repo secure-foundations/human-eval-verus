@@ -242,7 +242,7 @@ proof fn lemma_first_divisor_is_prime(k: nat, m: nat)
             {
                 let i = choose|i:nat| (1 < i < m && #[trigger] (m % i) == 0);
                 assert (k % i == 0) by {lemma_mod_zero_twice(k as int, m as int, i as int)};
-            })
+            });
 }
 
 proof fn lemma_drop_last_map_commute(seq: Seq<u8>)

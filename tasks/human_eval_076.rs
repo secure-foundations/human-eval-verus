@@ -22,15 +22,6 @@ pub fn ex_ilog(x: u32, base: u32) -> (ret: u32)
     x.ilog(base)
 }
 
-#[verifier::external_fn_specification]
-pub fn ex_checked_pow(x: u32, exp: u32) -> (ret: Option<u32>)
-    ensures
-        ret.is_some() <==> ret.unwrap() == pow(x as int, exp as nat),
-        ret.is_none() <==> pow(x as int, exp as nat) > u32::MAX,
-{
-    x.checked_pow(exp)
-}
-
 fn is_simple_power(x: u32, n: u32) -> (ret: bool)
     requires
         x > 0,
