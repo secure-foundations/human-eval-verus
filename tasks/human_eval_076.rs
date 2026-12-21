@@ -6,7 +6,7 @@ HumanEval/76
 ### VERUS BEGIN
 */
 use vstd::arithmetic::logarithm::log;
-use vstd::arithmetic::power::pow;
+use vstd::arithmetic::power::{lemma_pow_positive, pow};
 use vstd::prelude::*;
 verus! {
 
@@ -29,6 +29,10 @@ fn is_simple_power(x: u32, n: u32) -> (ret: bool)
     ensures
         ret <==> x == pow(n as int, log(n as int, x as int) as nat),
 {
+    proof {
+        // checked_pow's result is a cast of pow(..) to u32, so we need pow(..) >= 0
+        lemma_pow_positive(n as int, log(n as int, x as int) as nat);
+    }
     let maybe_x = n.checked_pow(x.ilog(n));
     return maybe_x.is_some() && maybe_x.unwrap() == x;
 }
